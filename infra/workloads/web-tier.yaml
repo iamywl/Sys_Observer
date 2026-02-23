@@ -1,0 +1,151 @@
+# ================================================================
+# 웹 티어 워크로드 — workload-web 네임스페이스
+# 시나리오: 일반적인 웹 서비스 (nginx, httpbin)
+# ================================================================
+
+# ── nginx 웹서버 (3 replicas) — 정상 동작 기준선 ──
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-nginx
+  namespace: workload-web
+  labels:
+    app: web-nginx
+    tier: frontend
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: web-nginx
+  template:
+    metadata:
+      labels:
+        app: web-nginx
+        tier: frontend
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.25-alpine
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: 30m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 15
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-nginx
+  namespace: workload-web
+spec:
+  type: ClusterIP
+  selector:
+    app: web-nginx
+  ports:
+    - port: 80
+      targetPort: 80
+
+---
+# ── httpbin API 서버 — 네트워크 테스트용 ──
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: httpbin
+  namespace: workload-web
+  labels:
+    app: httpbin
+    tier: backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: httpbin
+  template:
+    metadata:
+      labels:
+        app: httpbin
+        tier: backend
+    spec:
+      containers:
+        - name: httpbin
+          image: kennethreitz/httpbin:latest
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: httpbin
+  namespace: workload-web
+spec:
+  type: ClusterIP
+  selector:
+    app: httpbin
+  ports:
+    - port: 80
+      targetPort: 80
+
+---
+# ── 트래픽 생성기 — nginx와 httpbin에 주기적 요청 ──
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traffic-generator
+  namespace: workload-web
+  labels:
+    app: traffic-generator
+    tier: test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: traffic-generator
+  template:
+    metadata:
+      labels:
+        app: traffic-generator
+        tier: test
+    spec:
+      containers:
+        - name: curl
+          image: curlimages/curl:latest
+          command:
+            - /bin/sh
+            - -c
+            - |
+              while true; do
+                curl -s -o /dev/null http://web-nginx.workload-web.svc/
+                curl -s -o /dev/null http://httpbin.workload-web.svc/get
+                curl -s -o /dev/null http://httpbin.workload-web.svc/headers
+                sleep 2
+              done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi

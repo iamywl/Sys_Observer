@@ -1,0 +1,144 @@
+# ================================================================
+# 데이터 티어 워크로드 — workload-data 네임스페이스
+# 시나리오: 데이터베이스, 캐시, 메시지 큐
+# ================================================================
+
+# ── Redis 캐시 서버 ──
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-cache
+  namespace: workload-data
+  labels:
+    app: redis-cache
+    tier: cache
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis-cache
+  template:
+    metadata:
+      labels:
+        app: redis-cache
+        tier: cache
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          ports:
+            - containerPort: 6379
+          command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 3
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-cache
+  namespace: workload-data
+spec:
+  type: ClusterIP
+  selector:
+    app: redis-cache
+  ports:
+    - port: 6379
+      targetPort: 6379
+
+---
+# ── Redis 부하 생성기 — SET/GET 반복 ──
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-bench
+  namespace: workload-data
+  labels:
+    app: redis-bench
+    tier: test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis-bench
+  template:
+    metadata:
+      labels:
+        app: redis-bench
+        tier: test
+    spec:
+      containers:
+        - name: bench
+          image: redis:7-alpine
+          command:
+            - /bin/sh
+            - -c
+            - |
+              while true; do
+                redis-benchmark -h redis-cache.workload-data.svc -c 5 -n 500 -q -t set,get,lpush,lpop 2>/dev/null || true
+                sleep 10
+              done
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+
+---
+# ── BusyBox 로그 생성기 — 로그/디스크 I/O 워크로드 ──
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: log-generator
+  namespace: workload-data
+  labels:
+    app: log-generator
+    tier: logging
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: log-generator
+  template:
+    metadata:
+      labels:
+        app: log-generator
+        tier: logging
+    spec:
+      containers:
+        - name: logger
+          image: busybox:1.36
+          command:
+            - /bin/sh
+            - -c
+            - |
+              i=0
+              while true; do
+                i=$((i+1))
+                echo "$(date '+%Y-%m-%d %H:%M:%S') [INFO] log-generator event=$i status=ok latency=$((RANDOM % 500))ms"
+                if [ $((i % 50)) -eq 0 ]; then
+                  echo "$(date '+%Y-%m-%d %H:%M:%S') [WARN] high latency detected event=$i latency=$((500 + RANDOM % 1500))ms"
+                fi
+                if [ $((i % 200)) -eq 0 ]; then
+                  echo "$(date '+%Y-%m-%d %H:%M:%S') [ERROR] connection timeout event=$i target=db-primary"
+                fi
+                sleep 1
+              done
+          resources:
+            requests:
+              cpu: 5m
+              memory: 8Mi
+            limits:
+              cpu: 20m
+              memory: 16Mi

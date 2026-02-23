@@ -1,0 +1,238 @@
+# ================================================================
+# 컴퓨트 티어 워크로드 — workload-compute 네임스페이스
+# 시나리오: CPU 집약, 메모리 집약, 주기적 배치 작업
+# ================================================================
+
+# ── CPU 스트레스 Pod — 변동하는 CPU 부하 생성 ──
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cpu-stress
+  namespace: workload-compute
+  labels:
+    app: cpu-stress
+    tier: compute
+    stress-type: cpu
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cpu-stress
+  template:
+    metadata:
+      labels:
+        app: cpu-stress
+        tier: compute
+        stress-type: cpu
+    spec:
+      containers:
+        - name: stress
+          image: alpine:3.19
+          command:
+            - /bin/sh
+            - -c
+            - |
+              # 30초 고부하 → 30초 저부하 반복 (파형 생성)
+              while true; do
+                echo "$(date) CPU stress ON"
+                timeout 30 sh -c 'while true; do :; done' &
+                sleep 30
+                kill %1 2>/dev/null || true
+                echo "$(date) CPU stress OFF"
+                sleep 30
+              done
+          resources:
+            requests:
+              cpu: 50m
+              memory: 16Mi
+            limits:
+              cpu: 300m
+              memory: 32Mi
+
+---
+# ── 메모리 점진적 증가 Pod — 메모리 사용량 변동 ──
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: memory-worker
+  namespace: workload-compute
+  labels:
+    app: memory-worker
+    tier: compute
+    stress-type: memory
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: memory-worker
+  template:
+    metadata:
+      labels:
+        app: memory-worker
+        tier: compute
+        stress-type: memory
+    spec:
+      containers:
+        - name: mem
+          image: python:3.12-alpine
+          command:
+            - python3
+            - -c
+            - |
+              import time, os
+              data = []
+              cycle = 0
+              while True:
+                  cycle += 1
+                  # 60초 동안 메모리 점진적 증가 (최대 ~80MB)
+                  for i in range(20):
+                      data.append(b'x' * (1024 * 1024 * 2))  # 2MB 청크
+                      print(f"[cycle={cycle}] alloc {len(data)*2}MB", flush=True)
+                      time.sleep(3)
+                  # 메모리 해제
+                  print(f"[cycle={cycle}] releasing memory", flush=True)
+                  data.clear()
+                  time.sleep(10)
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+
+---
+# ── 네트워크 I/O Pod — 외부 DNS 조회 + 내부 통신 ──
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: net-worker
+  namespace: workload-compute
+  labels:
+    app: net-worker
+    tier: compute
+    stress-type: network
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: net-worker
+  template:
+    metadata:
+      labels:
+        app: net-worker
+        tier: compute
+        stress-type: network
+    spec:
+      containers:
+        - name: net
+          image: busybox:1.36
+          command:
+            - /bin/sh
+            - -c
+            - |
+              while true; do
+                # DNS 조회 부하
+                nslookup kubernetes.default.svc.cluster.local > /dev/null 2>&1
+                nslookup web-nginx.workload-web.svc.cluster.local > /dev/null 2>&1
+                # 내부 서비스 호출
+                wget -q -O /dev/null http://web-nginx.workload-web.svc/ 2>/dev/null || true
+                wget -q -O /dev/null http://httpbin.workload-web.svc/ip 2>/dev/null || true
+                # Pod 간 통신 (자기 자신에게)
+                wget -q -O /dev/null http://redis-cache.workload-data.svc:6379/ 2>/dev/null || true
+                sleep 3
+              done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
+
+---
+# ── CronJob — 5분마다 실행되는 배치 작업 ──
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: batch-processor
+  namespace: workload-compute
+  labels:
+    app: batch-processor
+    tier: batch
+spec:
+  schedule: "*/5 * * * *"
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: batch-processor
+            tier: batch
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: batch
+              image: alpine:3.19
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  echo "$(date) Batch job started"
+                  # CPU 부하 시뮬레이션 (10~30초 실행)
+                  duration=$((10 + RANDOM % 20))
+                  echo "Processing for ${duration}s..."
+                  timeout $duration sh -c 'i=0; while [ $i -lt 10000000 ]; do i=$((i+1)); done'
+                  echo "$(date) Batch job completed"
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 32Mi
+                limits:
+                  cpu: 300m
+                  memory: 64Mi
+
+---
+# ── 장기 실행 워커 — 안정적 CPU/Mem 사용 기준선 ──
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stable-worker
+  namespace: workload-compute
+  labels:
+    app: stable-worker
+    tier: compute
+    stress-type: stable
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: stable-worker
+  template:
+    metadata:
+      labels:
+        app: stable-worker
+        tier: compute
+        stress-type: stable
+    spec:
+      containers:
+        - name: worker
+          image: busybox:1.36
+          command:
+            - /bin/sh
+            - -c
+            - |
+              # 안정적으로 약간의 CPU와 메모리를 사용
+              while true; do
+                dd if=/dev/urandom bs=1024 count=100 of=/dev/null 2>/dev/null
+                sleep 5
+              done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 8Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
