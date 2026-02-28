@@ -33,7 +33,7 @@
 │  │              Prometheus (TSDB)                     │               │
 │  │  - 메트릭 저장 (retention: 7d)                    │               │
 │  │  - PromQL 쿼리 엔진                               │               │
-│  │  - ServiceMonitor 기반 자동 타겟 등록             │               │
+│  │  - kubernetes_sd_configs 기반 자동 타겟 등록       │               │
 │  └─────────────────────┬────────────────────────────┘               │
 │                        │ HTTP (PromQL)                               │
 │  ┌─────────────────────┴────────────────────────────┐               │
@@ -97,38 +97,23 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
-storage:
-  tsdb:
-    retention.time: 7d
-    retention.size: 5GB
+# Prometheus 실행 인자
+args:
+  - '--storage.tsdb.retention.time=7d'
+  - '--storage.tsdb.retention.size=4GB'
 
-# scrape 타겟
+# 주요 scrape 타겟 (7개 job)
 scrape_configs:
-  - job_name: 'kubernetes-cadvisor'
-    kubernetes_sd_configs:
-      - role: node
-    metrics_path: /metrics/cadvisor
-
-  - job_name: 'node-exporter'
-    kubernetes_sd_configs:
-      - role: endpoints
-    relabel_configs:
-      - source_labels: [__meta_kubernetes_service_name]
-        regex: node-exporter
-        action: keep
-
-  - job_name: 'dcgm-exporter'
-    kubernetes_sd_configs:
-      - role: endpoints
-    relabel_configs:
-      - source_labels: [__meta_kubernetes_service_name]
-        regex: dcgm-exporter
-        action: keep
-
-  - job_name: 'kube-state-metrics'
-    static_configs:
-      - targets: ['kube-state-metrics:8080']
+  - job_name: 'prometheus'                      # 자체 메트릭 (localhost:9090)
+  - job_name: 'kubernetes-cadvisor'             # cAdvisor (K8s API proxy 경로)
+  - job_name: 'kubernetes-nodes'                # kubelet 메트릭
+  - job_name: 'node-exporter'                   # Node Exporter (endpoints SD, monitoring NS)
+  - job_name: 'kube-state-metrics'              # static: kube-state-metrics.monitoring.svc:8080
+  - job_name: 'kubernetes-service-endpoints'    # prometheus.io/scrape annotation 기반
+  - job_name: 'kubernetes-pods'                 # pod annotation 기반
 ```
+
+> 상세 설정은 [infra/prometheus/config.yaml](../infra/prometheus/config.yaml) 참조
 
 ### 2.3 Backend (FastAPI)
 
@@ -376,31 +361,49 @@ App
 
 | 네임스페이스 | 컴포넌트 | 용도 |
 |-------------|----------|------|
-| `monitoring` | Prometheus, Node Exporter, kube-state-metrics, DCGM Exporter | 메트릭 수집 인프라 |
-| `sys-observer` | Backend, Frontend | 애플리케이션 |
+| `monitoring` | Prometheus, Node Exporter, kube-state-metrics | 메트릭 수집 인프라 |
+| `sys-observer` | (예약) Backend, Frontend | 애플리케이션 |
+| `workload-web` | nginx, httpbin, traffic-generator | 웹 서비스 테스트 워크로드 |
+| `workload-data` | redis-cache, redis-bench, log-generator | 데이터/캐시 테스트 워크로드 |
+| `workload-compute` | cpu-stress, memory-worker, net-worker, stable-worker, CronJob | 연산 집약 테스트 워크로드 |
 
-### 4.2 K8s 리소스
+### 4.2 K8s 리소스 (배포 완료)
 
 ```
 monitoring 네임스페이스:
 ├── Deployment: prometheus (1 replica)
-│   ├── Service: prometheus (ClusterIP, 9090)
-│   ├── PV/PVC: prometheus-data (hostPath, 10Gi)
-│   └── ConfigMap: prometheus-config
+│   ├── Service: prometheus (NodePort, 9090 → 30090)
+│   ├── PV/PVC: prometheus-data (hostPath, 5Gi)
+│   ├── ConfigMap: prometheus-config
+│   └── initContainer: fix-permissions (busybox)
 │
 ├── DaemonSet: node-exporter
 │   └── Service: node-exporter (ClusterIP, 9100)
 │
-├── DaemonSet: dcgm-exporter (GPU 노드만)
-│   └── Service: dcgm-exporter (ClusterIP, 9400)
-│
 ├── Deployment: kube-state-metrics (1 replica)
-│   └── Service: kube-state-metrics (ClusterIP, 8080)
+│   └── Service: kube-state-metrics (ClusterIP, 8080/8081)
 │
-└── RBAC: ServiceAccount + ClusterRole + ClusterRoleBinding
-    (read-only 권한: pods, nodes, deployments, services 등)
+└── RBAC: prometheus SA + ClusterRole + ClusterRoleBinding
+    kube-state-metrics SA + ClusterRole + ClusterRoleBinding
 
-sys-observer 네임스페이스:
+workload-web 네임스페이스:
+├── Deployment: web-nginx (3 replicas) + Service
+├── Deployment: httpbin (2 replicas) + Service
+└── Deployment: traffic-generator (1 replica)
+
+workload-data 네임스페이스:
+├── Deployment: redis-cache (1 replica) + Service
+├── Deployment: redis-bench (1 replica)
+└── Deployment: log-generator (2 replicas)
+
+workload-compute 네임스페이스:
+├── Deployment: cpu-stress (2 replicas)
+├── Deployment: memory-worker (1 replica)
+├── Deployment: net-worker (2 replicas)
+├── Deployment: stable-worker (2 replicas)
+└── CronJob: batch-processor (5분 주기)
+
+sys-observer 네임스페이스 (계획):
 ├── Deployment: sys-observer-backend (1 replica)
 │   ├── Service: sys-observer-backend (NodePort, 30800)
 │   ├── ConfigMap: backend-code (app.py, collectors/, websocket/, alerts/)
@@ -414,14 +417,13 @@ sys-observer 네임스페이스:
 
 ### 4.3 서비스 포트 매핑
 
-| 서비스 | 타입 | 포트 | NodePort | 용도 |
-|--------|------|------|----------|------|
-| prometheus | ClusterIP | 9090 | - | 내부 메트릭 쿼리 |
-| node-exporter | ClusterIP | 9100 | - | 내부 scrape |
-| dcgm-exporter | ClusterIP | 9400 | - | 내부 scrape |
-| kube-state-metrics | ClusterIP | 8080 | - | 내부 scrape |
-| sys-observer-backend | NodePort | 8000 | 30800 | API + WebSocket |
-| sys-observer-frontend | NodePort | 80 | 30900 | 웹 UI |
+| 서비스 | 타입 | 포트 | NodePort | 용도 | 상태 |
+|--------|------|------|----------|------|------|
+| prometheus | NodePort | 9090 | 30090 | 메트릭 쿼리 (외부 접근 가능) | 배포됨 |
+| node-exporter | ClusterIP | 9100 | - | 내부 scrape | 배포됨 |
+| kube-state-metrics | ClusterIP | 8080 | - | 내부 scrape | 배포됨 |
+| sys-observer-backend | NodePort | 8000 | 30800 | API + WebSocket | 계획 |
+| sys-observer-frontend | NodePort | 80 | 30900 | 웹 UI | 계획 |
 
 ---
 
@@ -429,8 +431,7 @@ sys-observer 네임스페이스:
 
 | 리소스 | 타입 | 경로 | 크기 | 용도 |
 |--------|------|------|------|------|
-| prometheus-data | PV (hostPath) | `/mnt/prometheus-data` | 10Gi | 메트릭 TSDB 저장 |
-| pip-cache | hostPath | `/mnt/pip-cache` | - | Python 패키지 캐시 |
+| prometheus-data | PV (hostPath) | `/mnt/prometheus-data` | 5Gi | 메트릭 TSDB 저장 |
 
 ---
 
@@ -471,22 +472,25 @@ sys-observer 네임스페이스:
 
 ### 7.1 K8s RBAC
 
+현재 배포된 RBAC (`infra/prometheus/rbac.yaml`):
+
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: sys-observer-readonly
+  name: prometheus
 rules:
   - apiGroups: [""]
-    resources: ["pods", "nodes", "services", "namespaces"]
+    resources: ["nodes", "nodes/proxy", "nodes/metrics", "services", "endpoints", "pods"]
     verbs: ["get", "list", "watch"]
-  - apiGroups: ["apps"]
-    resources: ["deployments", "replicasets"]
+  - apiGroups: ["extensions", "networking.k8s.io"]
+    resources: ["ingresses"]
     verbs: ["get", "list", "watch"]
-  - apiGroups: ["metrics.k8s.io"]
-    resources: ["pods", "nodes"]
-    verbs: ["get", "list"]
+  - nonResourceURLs: ["/metrics", "/metrics/cadvisor"]
+    verbs: ["get"]
 ```
+
+> kube-state-metrics 전용 RBAC도 별도 배포됨 (`infra/kube-state-metrics/deployment.yaml` 참조)
 
 ### 7.2 API 보안
 
@@ -498,4 +502,4 @@ rules:
 
 ---
 
-**최종 업데이트**: 2026-02-23
+**최종 업데이트**: 2026-02-28

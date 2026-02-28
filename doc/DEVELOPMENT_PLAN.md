@@ -41,12 +41,12 @@
 
 > Prometheus 스택 배포 및 백엔드 API 기초 구현
 
-| # | 작업 | 산출물 | 완료 기준 |
-|---|------|--------|-----------|
-| 1-1 | Prometheus 배포 | `infra/prometheus/` YAML | Prometheus Pod Running, 타겟 scrape 확인 |
-| 1-2 | Node Exporter 배포 | `infra/node-exporter/` YAML | 노드 메트릭 Prometheus에서 조회 가능 |
-| 1-3 | kube-state-metrics 배포 | `infra/kube-state-metrics/` YAML | Pod 상태 메트릭 수집 확인 |
-| 1-4 | DCGM Exporter 배포 | `infra/dcgm-exporter/` YAML | GPU 메트릭 수집 (GPU 없으면 스킵) |
+| # | 작업 | 산출물 | 완료 기준 | 상태 |
+|---|------|--------|-----------|------|
+| 1-1 | Prometheus 배포 | `infra/prometheus/` YAML | Prometheus Pod Running, 타겟 scrape 확인 | **완료** |
+| 1-2 | Node Exporter 배포 | `infra/node-exporter/` YAML | 노드 메트릭 Prometheus에서 조회 가능 | **완료** |
+| 1-3 | kube-state-metrics 배포 | `infra/kube-state-metrics/` YAML | Pod 상태 메트릭 수집 확인 | **완료** |
+| 1-4 | 테스트 워크로드 배포 | `infra/workloads/` YAML | ~20개 Pod Running, 다양한 메트릭 패턴 생성 | **완료** |
 | 1-5 | Prometheus 쿼리 클라이언트 | `backend/collectors/prometheus.py` | PromQL 실행 → JSON 변환 |
 | 1-6 | CPU 메트릭 수집 모듈 | `backend/collectors/cpu_metrics.py` | Pod별 CPU 사용률 API |
 | 1-7 | GPU 메트릭 수집 모듈 | `backend/collectors/gpu_metrics.py` | GPU 사용률/메모리/온도 API |
@@ -212,12 +212,21 @@ Sys_Observer/
 │   │       └── useMetrics.js
 │   └── package.json
 │
-├── infra/
-│   ├── prometheus/
-│   ├── node-exporter/
-│   ├── dcgm-exporter/
-│   ├── kube-state-metrics/
-│   └── sys-observer/
+├── infra/                         # K8s 배포 매니페스트
+│   ├── namespace.yaml             # 네임스페이스 5개 (배포 완료)
+│   ├── prometheus/                # Prometheus 스택 (배포 완료)
+│   │   ├── rbac.yaml
+│   │   ├── config.yaml
+│   │   └── deployment.yaml
+│   ├── node-exporter/             # Node Exporter (배포 완료)
+│   │   └── daemonset.yaml
+│   ├── kube-state-metrics/        # kube-state-metrics (배포 완료)
+│   │   └── deployment.yaml
+│   ├── workloads/                 # 테스트 워크로드 (배포 완료)
+│   │   ├── web-tier.yaml
+│   │   ├── data-tier.yaml
+│   │   └── compute-tier.yaml
+│   └── sys-observer/              # (계획) 백엔드/프론트엔드 배포
 │       ├── backend.yaml
 │       └── frontend.yaml
 │
@@ -233,4 +242,4 @@ Sys_Observer/
 
 ---
 
-**최종 업데이트**: 2026-02-23
+**최종 업데이트**: 2026-02-28

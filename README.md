@@ -86,70 +86,104 @@ Sys_Observer는 Kubernetes 클러스터에서 실행 중인 수십 개의 Pod에
 
 ---
 
-## 프로젝트 구조 (계획)
+## 프로젝트 구조
 
 ```
 Sys_Observer/
-├── README.md                   # 이 파일
+├── README.md                       # 이 파일
 ├── doc/
-│   ├── REQUIREMENTS.md         # 요구사항 정의서
-│   ├── DEVELOPMENT_PLAN.md     # 개발 계획서
-│   ├── ARCHITECTURE.md         # 아키텍처 설계서
-│   └── API_SPEC.md             # API 명세서
+│   ├── REQUIREMENTS.md             # 요구사항 정의서
+│   ├── DEVELOPMENT_PLAN.md         # 개발 계획서
+│   ├── ARCHITECTURE.md             # 아키텍처 설계서
+│   └── API_SPEC.md                 # API 명세서
 │
-├── backend/
-│   ├── app.py                  # FastAPI 메인 서버
-│   ├── collectors/
-│   │   ├── prometheus.py       # Prometheus 쿼리 클라이언트
-│   │   ├── cpu_metrics.py      # CPU 메트릭 수집 모듈
-│   │   ├── gpu_metrics.py      # GPU 메트릭 수집 모듈
-│   │   └── network_metrics.py  # 네트워크 메트릭 수집 모듈
-│   ├── websocket/
-│   │   └── stream.py           # WebSocket 실시간 스트리밍
-│   ├── alerts/
-│   │   └── engine.py           # 알림 엔진
-│   └── requirements.txt        # Python 의존성
+├── infra/                          # K8s 배포 매니페스트 (배포 완료)
+│   ├── namespace.yaml              # 네임스페이스 5개 정의
+│   ├── prometheus/                 # Prometheus 스택
+│   │   ├── rbac.yaml               #   ServiceAccount + ClusterRole
+│   │   ├── config.yaml             #   scrape 설정 (ConfigMap)
+│   │   └── deployment.yaml         #   Deployment + PV/PVC + NodePort(:30090)
+│   ├── node-exporter/              # 노드 메트릭 수집
+│   │   └── daemonset.yaml          #   DaemonSet + Service(:9100)
+│   ├── kube-state-metrics/         # K8s 오브젝트 상태 메트릭
+│   │   └── deployment.yaml         #   Deployment + RBAC + Service(:8080)
+│   └── workloads/                  # 모니터링 대상 테스트 워크로드
+│       ├── web-tier.yaml           #   nginx(x3), httpbin(x2), traffic-gen
+│       ├── data-tier.yaml          #   redis-cache, redis-bench, log-gen(x2)
+│       └── compute-tier.yaml       #   cpu-stress(x2), mem-worker, net-worker(x2), CronJob
 │
-├── frontend/
+├── backend/                        # (계획) FastAPI 백엔드
+│   ├── app.py                      # FastAPI 메인 서버
+│   ├── collectors/                 # Prometheus 쿼리 모듈
+│   ├── websocket/                  # WebSocket 실시간 스트리밍
+│   ├── alerts/                     # 알림 엔진
+│   └── requirements.txt
+│
+├── frontend/                       # (계획) React 프론트엔드
 │   ├── src/
-│   │   ├── App.jsx             # 메인 앱
-│   │   ├── pages/
-│   │   │   ├── Dashboard.jsx   # 클러스터 오버뷰
-│   │   │   ├── PodDetail.jsx   # Pod 상세 모니터링
-│   │   │   ├── Network.jsx     # 네트워크 토폴로지
-│   │   │   └── Alerts.jsx      # 알림 관리
-│   │   └── components/
-│   │       ├── CpuChart.jsx    # CPU 시계열 차트
-│   │       ├── GpuChart.jsx    # GPU 시계열 차트
-│   │       ├── NetworkFlow.jsx # 네트워크 플로우 차트
-│   │       └── PodTable.jsx    # Pod 목록 테이블
+│   │   ├── App.jsx
+│   │   ├── pages/                  # Dashboard, PodDetail, Network 등
+│   │   ├── components/             # CpuChart, PodTable 등
+│   │   └── hooks/                  # useMetrics, useApi
 │   └── package.json
 │
-├── infra/
-│   ├── prometheus/             # Prometheus 배포 매니페스트
-│   ├── dcgm-exporter/          # GPU Exporter 배포
-│   └── sys-observer/           # 백엔드/프론트엔드 배포
-│
-└── scripts/
-    └── setup.sh                # 원클릭 설치 스크립트
+└── scripts/                        # (계획) 배포 스크립트
+    └── setup.sh
 ```
 
 ---
 
-## 빠른 시작 (계획)
+## 현재 배포 상태
+
+### 네임스페이스 (5개)
+
+| 네임스페이스 | 용도 |
+|---|---|
+| `monitoring` | Prometheus, Node Exporter, kube-state-metrics |
+| `sys-observer` | (예약) 백엔드/프론트엔드 배포용 |
+| `workload-web` | 웹 서비스 테스트 워크로드 |
+| `workload-data` | 데이터/캐시 테스트 워크로드 |
+| `workload-compute` | 연산 집약 테스트 워크로드 |
+
+### 모니터링 인프라
+
+| 컴포넌트 | 접속 | 상태 |
+|---|---|---|
+| Prometheus | `http://<NODE_IP>:30090` | NodePort, retention 7d/4GB |
+| Node Exporter | DaemonSet (ClusterIP:9100) | 노드 CPU/메모리/네트워크 수집 |
+| kube-state-metrics | Deployment (ClusterIP:8080) | Pod 상태/재시작 수집 |
+
+### 테스트 워크로드 (~20개 Pod)
+
+| 티어 | Pod 구성 | 시나리오 |
+|---|---|---|
+| **Web** (workload-web) | nginx x3, httpbin x2, traffic-gen x1 | 웹 서비스 + HTTP 트래픽 부하 |
+| **Data** (workload-data) | redis-cache x1, redis-bench x1, log-gen x2 | 캐시 부하 + 로그 생성 |
+| **Compute** (workload-compute) | cpu-stress x2, memory-worker x1, net-worker x2, stable-worker x2, CronJob(5분) | CPU 파형, 메모리 증감, 네트워크 I/O, 배치 작업 |
+
+---
+
+## 빠른 시작
 
 ```bash
-# 1. Prometheus 스택 배포
-bash scripts/setup.sh
+# 1. 인프라 배포 (네임스페이스 + 모니터링 + 워크로드)
+kubectl apply -f infra/namespace.yaml
+kubectl apply -f infra/prometheus/rbac.yaml
+kubectl apply -f infra/prometheus/config.yaml
+kubectl apply -f infra/prometheus/deployment.yaml
+kubectl apply -f infra/node-exporter/daemonset.yaml
+kubectl apply -f infra/kube-state-metrics/deployment.yaml
+kubectl apply -f infra/workloads/
 
-# 2. Sys_Observer 시작
-bash scripts/start.sh
+# 2. Prometheus 접속 확인
+# http://<NODE_IP>:30090
 
-# 3. 웹 대시보드 접속
-# http://<NODE_IP>:30900
+# 3. (향후) 백엔드/프론트엔드 배포
+# kubectl apply -f infra/sys-observer/
+# 웹 대시보드: http://<NODE_IP>:30900
 ```
 
 ---
 
 **프로젝트**: Sys_Observer — K8s Cluster Monitoring Dashboard
-**최종 업데이트**: 2026-02-23
+**최종 업데이트**: 2026-02-28
