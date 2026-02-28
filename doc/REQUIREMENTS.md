@@ -1,7 +1,7 @@
 # Sys_Observer — 요구사항 정의서 (SRS)
 
 > Software Requirements Specification
-> 작성일: 2026-02-23 | 버전: v1.0
+> 작성일: 2026-02-28 | 버전: v1.0
 
 ---
 
@@ -361,4 +361,4 @@ Sys_Observer는 Kubernetes 클러스터 내 Pod의 CPU, GPU, 네트워크 리소
 
 ---
 
-**최종 업데이트**: 2026-02-23
+**최종 업데이트**: 2026-02-28

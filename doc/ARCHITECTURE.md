@@ -1,7 +1,7 @@
 # Sys_Observer — 아키텍처 설계서
 
 > Architecture Design Document
-> 작성일: 2026-02-23 | 버전: v1.0
+> 작성일: 2026-02-28 | 버전: v1.1
 
 ---
 
@@ -18,10 +18,10 @@
 │  ═════╪═══════════╪═══════════╪═══════════╪═════════════════════   │
 │       │     메트릭 수집 계층 (Data Plane)   │                       │
 │  ┌────┴─────────────────────────────────────┴────┐                 │
-│  │  ┌───────────┐ ┌───────────────┐ ┌──────────┐ │                 │
-│  │  │ cAdvisor  │ │ DCGM Exporter │ │ Node Exp │ │                 │
-│  │  │ CPU/Mem   │ │ GPU           │ │ Net/Disk │ │                 │
-│  │  └─────┬─────┘ └──────┬────────┘ └────┬─────┘ │                 │
+│  │  ┌───────────┐ ┌─────────────────┐ ┌──────────┐│                 │
+│  │  │ cAdvisor  │ │DCGM Exporter(*)│ │ Node Exp ││                 │
+│  │  │ CPU/Mem   │ │GPU (선택사항)  │ │ Net/Disk ││                 │
+│  │  └─────┬─────┘ └──────┬─────────┘ └────┬─────┘│                 │
 │  │        │              │               │        │                 │
 │  │  ┌─────┴──────────────┴───────────────┴─────┐  │                 │
 │  │  │        kube-state-metrics                 │  │                 │
@@ -86,7 +86,7 @@
 |----------|-----------|------|-------------|
 | **cAdvisor** | kubelet 내장 | 컨테이너별 리소스 사용량 | CPU, 메모리, 네트워크, 디스크 I/O |
 | **Node Exporter** | DaemonSet | 노드 레벨 하드웨어 메트릭 | CPU, 메모리, 디스크, 네트워크 인터페이스 |
-| **DCGM Exporter** | DaemonSet (GPU 노드) | NVIDIA GPU 메트릭 | GPU 사용률, 메모리, 온도, 전력 |
+| **DCGM Exporter** | DaemonSet (GPU 노드) | NVIDIA GPU 메트릭 | GPU 사용률, 메모리, 온도, 전력 *(GPU 노드 배포 시 활성화)* |
 | **kube-state-metrics** | Deployment | K8s 오브젝트 상태 | Pod 상태, 재시작 횟수, Resource Request/Limit |
 
 ### 2.2 Prometheus (TSDB)
@@ -290,7 +290,7 @@ App
 [Pod/Node]
     │ (리소스 사용)
     ▼
-[cAdvisor / Node Exporter / DCGM]
+[cAdvisor / Node Exporter / DCGM(*)]
     │ scrape (15초 주기)
     ▼
 [Prometheus TSDB]
@@ -456,15 +456,17 @@ sys-observer 네임스페이스 (계획):
                                         │ scrape
                               ┌─────────┼─────────┐
                               │         │         │
-                         ┌────┴───┐ ┌───┴──┐ ┌───┴────┐
-                         │NodeExp │ │DCGM  │ │ksm     │
-                         │:9100   │ │:9400 │ │:8080   │
-                         └────────┘ └──────┘ └────────┘
+                         ┌────┴───┐ ┌───┴────┐ ┌───┴────┐
+                         │NodeExp │ │DCGM(*)│ │ksm     │
+                         │:9100   │ │:9400  │ │:8080   │
+                         └────────┘ └───────┘ └────────┘
 ```
 
 - Frontend → Backend: REST API (`/api/v1/*`) + WebSocket (`/ws/metrics`)
 - Backend → Prometheus: HTTP PromQL 쿼리 (`/api/v1/query`, `/api/v1/query_range`)
 - Prometheus → Exporters: HTTP scrape (15초 주기)
+
+> (*) DCGM Exporter는 NVIDIA GPU 탑재 노드에서만 배포됩니다. 현재 환경(Virtio GPU)에서는 미배포 상태이며, GPU 노드 추가 시 활성화됩니다.
 
 ---
 
