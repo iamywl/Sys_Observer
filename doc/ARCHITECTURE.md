@@ -86,7 +86,7 @@
 |----------|-----------|------|-------------|
 | **cAdvisor** | kubelet 내장 | 컨테이너별 리소스 사용량 | CPU, 메모리, 네트워크, 디스크 I/O |
 | **Node Exporter** | DaemonSet | 노드 레벨 하드웨어 메트릭 | CPU, 메모리, 디스크, 네트워크 인터페이스 |
-| **DCGM Exporter** | DaemonSet (GPU 노드) | NVIDIA GPU 메트릭 | GPU 사용률, 메모리, 온도, 전력 *(GPU 노드 배포 시 활성화)* |
+| **DCGM Exporter** | DaemonSet (nodeSelector로 GPU 노드에만 배포) | NVIDIA GPU 메트릭 | GPU 사용률, 메모리, 온도, 전력 *(GPU 노드 배포 시 활성화)* |
 | **kube-state-metrics** | Deployment | K8s 오브젝트 상태 | Pod 상태, 재시작 횟수, Resource Request/Limit |
 
 ### 2.2 Prometheus (TSDB)
@@ -362,12 +362,12 @@ App
 | 네임스페이스 | 컴포넌트 | 용도 |
 |-------------|----------|------|
 | `monitoring` | Prometheus, Node Exporter, kube-state-metrics | 메트릭 수집 인프라 |
-| `sys-observer` | (예약) Backend, Frontend | 애플리케이션 |
+| `sys-observer` | Backend, Frontend (미배포, 향후 사용 예정) | 애플리케이션 |
 | `workload-web` | nginx, httpbin, traffic-generator | 웹 서비스 테스트 워크로드 |
 | `workload-data` | redis-cache, redis-bench, log-generator | 데이터/캐시 테스트 워크로드 |
 | `workload-compute` | cpu-stress, memory-worker, net-worker, stable-worker, CronJob | 연산 집약 테스트 워크로드 |
 
-### 4.2 K8s 리소스 (배포 완료)
+### 4.2 K8s 리소스 현황
 
 ```
 monitoring 네임스페이스:

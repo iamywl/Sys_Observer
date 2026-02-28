@@ -157,7 +157,7 @@ Sys_Observer는 Kubernetes 클러스터 내 Pod의 CPU, GPU, 네트워크 리소
 | 항목 | 요구사항 |
 |------|----------|
 | 대시보드 로딩 | 초기 로딩 3초 이내 |
-| 데이터 갱신 주기 | 5초 이내 실시간 갱신 |
+| 데이터 갱신 주기 | 5초 주기 갱신 (준실시간) |
 | 동시 모니터링 Pod 수 | 최소 100개 Pod 동시 표시 |
 | API 응답 시간 | 95th percentile 500ms 이내 |
 | WebSocket 지연 | 메트릭 수집 후 2초 이내 전달 |
@@ -324,8 +324,8 @@ Sys_Observer는 Kubernetes 클러스터 내 Pod의 CPU, GPU, 네트워크 리소
 
 ### 6.1 수집 메트릭 목록
 
-| # | 메트릭 | 소스 | PromQL 예시 | 수집 주기 |
-|---|--------|------|-------------|-----------|
+| # | 메트릭 | 소스 | PromQL 예시 | Prometheus 수집 주기 |
+|---|--------|------|-------------|----------------------|
 | 1 | Pod CPU 사용률 | cAdvisor | `rate(container_cpu_usage_seconds_total[1m])` | 15초 |
 | 2 | Pod 메모리 사용량 | cAdvisor | `container_memory_working_set_bytes` | 15초 |
 | 3 | Pod 네트워크 수신 | cAdvisor | `rate(container_network_receive_bytes_total[1m])` | 15초 |
@@ -343,9 +343,10 @@ Sys_Observer는 Kubernetes 클러스터 내 Pod의 CPU, GPU, 네트워크 리소
 
 | 해상도 | 보존 기간 | 설명 |
 |--------|-----------|------|
-| Raw (15초) | 2일 | 원본 데이터 |
-| 1분 평균 | 7일 | 다운샘플링 |
-| 5분 평균 | 30일 | 장기 트렌드 (선택사항) |
+| Raw (15초) | 7일 | Prometheus 원본 데이터 (`--storage.tsdb.retention.time=7d`) |
+
+> **참고**: Prometheus는 자체적으로 다운샘플링을 수행하지 않습니다.
+> 1분/5분 평균 등 집계된 해상도가 필요한 경우, Prometheus Recording Rules를 별도로 구성해야 합니다.
 
 ---
 

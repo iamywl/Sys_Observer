@@ -31,7 +31,7 @@
 | **빌드 도구** | Vite | v6.x | 빠른 HMR, 빌드 속도 |
 | **스타일링** | Tailwind CSS | v4.x | 유틸리티 기반 CSS, 빠른 UI 개발 |
 | **차트** | Recharts | v2.x | React 네이티브, 시계열 차트 최적 |
-| **K8s 배포** | ConfigMap + YAML | - | Docker 빌드 없이 코드 직접 마운트 (MES 방식 재사용) |
+| **K8s 배포** | ConfigMap + YAML | - | Docker 빌드 없이 소스 코드를 ConfigMap으로 마운트하여 배포 |
 
 ---
 
